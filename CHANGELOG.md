@@ -8,7 +8,12 @@ and this project adheres to
 
 ## [Unreleased]
 
-- Nothing yet
+### Fixed
+
+- Text-based files were uploaded without a charset (e.g. `text/plain` instead of
+  `text/plain; charset=utf-8`), so browsers could misread non-ASCII characters.
+  Unchanged files keep their old `Content-Type` until they are uploaded again:
+  run once with `force-upload: true` to update them.
 
 ## [3.0.3] - 2026-11-01
 

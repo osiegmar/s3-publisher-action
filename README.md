@@ -203,6 +203,11 @@ update existing files on S3. By default, no Cache-Control header will be set.
 changed. This can be useful if you changed metadata (`cache-control`), as these
 data can't be used for the size and hash based modification check.
 
+**Content-Type**: Derived from the file extension. Text-based types get
+`charset=utf-8`, so all text files must be UTF-8 encoded. The header only
+changes when a file is uploaded: use `force-upload` once to update existing
+files. CDN and browser caches keep serving the old header until they expire.
+
 **delete-orphaned**: As a security measure, no files will be deleted by default.
 Enable this setting in order to delete files that exists on S3 but are removed
 from your local files. You can use `dry-run` to see what would happen then.

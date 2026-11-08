@@ -110,8 +110,7 @@ export class S3 {
   private async uploadFile(syncFile: SyncFile): Promise<void> {
     const destFile = this.prefix + syncFile.filename
 
-    const contentType =
-      mime.lookup(syncFile.filename) || 'application/octet-stream'
+    const contentType = resolveContentType(syncFile.filename)
     const cacheControl = this.resolveCacheControl(syncFile.filename)
 
     const meta = `s3://${this.bucket}/${destFile} (size=${formatSize(syncFile.size)}; type=${contentType}; Cache-Control=${cacheControl ?? '(none)'})`
@@ -215,4 +214,11 @@ export class S3 {
       }
     }
   }
+}
+
+// Not mime.contentType(filename): it treats any value containing a slash as a
+// finished MIME type and would return the path itself.
+function resolveContentType(filename: string): string {
+  const type = mime.lookup(filename) || 'application/octet-stream'
+  return mime.contentType(type) || type
 }

@@ -213,7 +213,33 @@ describe('S3', () => {
       const params = MockUpload.mock.calls[0][0].params
       expect(params.Bucket).toBe('my-bucket')
       expect(params.Key).toBe('prefix/file.html')
-      expect(params.ContentType).toBe('text/html')
+      expect(params.ContentType).toBe('text/html; charset=utf-8')
+    })
+
+    it.each([
+      ['llms.txt', 'text/plain; charset=utf-8'],
+      ['.well-known/security.txt', 'text/plain; charset=utf-8'],
+      ['preise/index.html', 'text/html; charset=utf-8'],
+      ['_astro/app.css', 'text/css; charset=utf-8'],
+      ['_astro/app.js', 'text/javascript; charset=utf-8'],
+      ['_astro/app.mjs', 'text/javascript; charset=utf-8'],
+      ['_astro/app.js.map', 'application/json; charset=utf-8'],
+      ['data/items.json', 'application/json; charset=utf-8'],
+      ['site.webmanifest', 'application/manifest+json; charset=utf-8'],
+      ['images/logo.svg', 'image/svg+xml'],
+      ['fonts/inter.woff2', 'font/woff2'],
+      ['docs/agb.pdf', 'application/pdf'],
+      ['bin/no-extension', 'application/octet-stream'],
+      ['unknown.nosuchtype', 'application/octet-stream']
+    ])('should upload %s as %s', async (filename, contentType) => {
+      const sf = new SyncFile(filename)
+      Object.defineProperty(sf, 'size', { get: () => 100 })
+
+      const s3 = new S3('my-bucket', '', [], false)
+      await s3.uploadFiles([sf])
+
+      const params = MockUpload.mock.calls[0][0].params
+      expect(params.ContentType).toBe(contentType)
     })
 
     it('should not upload in dry-run mode but log with prefix', async () => {

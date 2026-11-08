@@ -62733,7 +62733,7 @@ class S3 {
     }
     async uploadFile(syncFile) {
         const destFile = this.prefix + syncFile.filename;
-        const contentType = mimeTypesExports.lookup(syncFile.filename) || 'application/octet-stream';
+        const contentType = resolveContentType(syncFile.filename);
         const cacheControl = this.resolveCacheControl(syncFile.filename);
         const meta = `s3://${this.bucket}/${destFile} (size=${formatSize(syncFile.size)}; type=${contentType}; Cache-Control=${cacheControl ?? '(none)'})`;
         if (this.dryRun) {
@@ -62820,6 +62820,12 @@ class S3 {
             }
         }
     }
+}
+// Not mime.contentType(filename): it treats any value containing a slash as a
+// finished MIME type and would return the path itself.
+function resolveContentType(filename) {
+    const type = mimeTypesExports.lookup(filename) || 'application/octet-stream';
+    return mimeTypesExports.contentType(type) || type;
 }
 
 async function run() {

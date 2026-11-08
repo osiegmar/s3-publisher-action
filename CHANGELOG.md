@@ -8,6 +8,10 @@ and this project adheres to
 
 ## [Unreleased]
 
+- Nothing yet
+
+## [3.0.4] - 2026-11-08
+
 ### Fixed
 
 - Text-based files were uploaded without a charset (e.g. `text/plain` instead of
@@ -126,7 +130,8 @@ and this project adheres to
 - Initial release
 
 [Unreleased]:
-  https://github.com/osiegmar/s3-publisher-action/compare/v3.0.3...main
+  https://github.com/osiegmar/s3-publisher-action/compare/v3.0.4...main
+[3.0.4]: https://github.com/osiegmar/s3-publisher-action/compare/v3.0.3...v3.0.4
 [3.0.3]: https://github.com/osiegmar/s3-publisher-action/compare/v3.0.2...v3.0.3
 [3.0.2]: https://github.com/osiegmar/s3-publisher-action/compare/v3.0.1...v3.0.2
 [3.0.1]: https://github.com/osiegmar/s3-publisher-action/compare/v3.0.0...v3.0.1

@@ -1,9 +1,10 @@
 import { createHash, getRandomValues, createHmac, createPrivateKey, createPublicKey, sign } from 'node:crypto';
 import * as os from 'os';
-import os__default from 'os';
-import crypto$1 from 'crypto';
+import os__default, { EOL } from 'os';
+import * as crypto$1 from 'crypto';
+import crypto__default from 'crypto';
 import * as fs from 'fs';
-import fs__default, { promises } from 'fs';
+import fs__default, { promises, constants as constants$6 } from 'fs';
 import * as path from 'path';
 import path__default from 'path';
 import http from 'http';
@@ -168,6 +169,36 @@ function escapeProperty(s) {
         .replace(/\n/g, '%0A')
         .replace(/:/g, '%3A')
         .replace(/,/g, '%2C');
+}
+
+// For internal use, subject to change.
+// We use any as a valid input type
+/* eslint-disable @typescript-eslint/no-explicit-any */
+function issueFileCommand(command, message) {
+    const filePath = process.env[`GITHUB_${command}`];
+    if (!filePath) {
+        throw new Error(`Unable to find environment variable for file command ${command}`);
+    }
+    if (!fs.existsSync(filePath)) {
+        throw new Error(`Missing file at path: ${filePath}`);
+    }
+    fs.appendFileSync(filePath, `${toCommandValue(message)}${os.EOL}`, {
+        encoding: 'utf8'
+    });
+}
+function prepareKeyValueMessage(key, value) {
+    const delimiter = `ghadelimiter_${crypto$1.randomUUID()}`;
+    const convertedValue = toCommandValue(value);
+    // These should realistically never happen, but just in case someone finds a
+    // way to exploit uuid generation let's not allow keys or values that contain
+    // the delimiter.
+    if (key.includes(delimiter)) {
+        throw new Error(`Unexpected input: name should not contain the delimiter "${delimiter}"`);
+    }
+    if (convertedValue.includes(delimiter)) {
+        throw new Error(`Unexpected input: value should not contain the delimiter "${delimiter}"`);
+    }
+    return `${key}<<${delimiter}${os.EOL}${convertedValue}${os.EOL}${delimiter}`;
 }
 
 var commonjsGlobal = typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : typeof global !== 'undefined' ? global : typeof self !== 'undefined' ? self : {};
@@ -28626,7 +28657,7 @@ var MediaTypes;
     });
 };
 
-(undefined && undefined.__awaiter) || function (thisArg, _arguments, P, generator) {
+var __awaiter = (undefined && undefined.__awaiter) || function (thisArg, _arguments, P, generator) {
     function adopt(value) { return value instanceof P ? value : new P(function (resolve) { resolve(value); }); }
     return new (P || (P = Promise))(function (resolve, reject) {
         function fulfilled(value) { try { step(generator.next(value)); } catch (e) { reject(e); } }
@@ -28636,6 +28667,268 @@ var MediaTypes;
     });
 };
 const { access, appendFile, writeFile: writeFile$1 } = promises;
+const SUMMARY_ENV_VAR = 'GITHUB_STEP_SUMMARY';
+class Summary {
+    constructor() {
+        this._buffer = '';
+    }
+    /**
+     * Finds the summary file path from the environment, rejects if env var is not found or file does not exist
+     * Also checks r/w permissions.
+     *
+     * @returns step summary file path
+     */
+    filePath() {
+        return __awaiter(this, void 0, void 0, function* () {
+            if (this._filePath) {
+                return this._filePath;
+            }
+            const pathFromEnv = process.env[SUMMARY_ENV_VAR];
+            if (!pathFromEnv) {
+                throw new Error(`Unable to find environment variable for $${SUMMARY_ENV_VAR}. Check if your runtime environment supports job summaries.`);
+            }
+            try {
+                yield access(pathFromEnv, constants$6.R_OK | constants$6.W_OK);
+            }
+            catch (_a) {
+                throw new Error(`Unable to access summary file: '${pathFromEnv}'. Check if the file has correct read/write permissions.`);
+            }
+            this._filePath = pathFromEnv;
+            return this._filePath;
+        });
+    }
+    /**
+     * Wraps content in an HTML tag, adding any HTML attributes
+     *
+     * @param {string} tag HTML tag to wrap
+     * @param {string | null} content content within the tag
+     * @param {[attribute: string]: string} attrs key-value list of HTML attributes to add
+     *
+     * @returns {string} content wrapped in HTML element
+     */
+    wrap(tag, content, attrs = {}) {
+        const htmlAttrs = Object.entries(attrs)
+            .map(([key, value]) => ` ${key}="${value}"`)
+            .join('');
+        if (!content) {
+            return `<${tag}${htmlAttrs}>`;
+        }
+        return `<${tag}${htmlAttrs}>${content}</${tag}>`;
+    }
+    /**
+     * Writes text in the buffer to the summary buffer file and empties buffer. Will append by default.
+     *
+     * @param {SummaryWriteOptions} [options] (optional) options for write operation
+     *
+     * @returns {Promise<Summary>} summary instance
+     */
+    write(options) {
+        return __awaiter(this, void 0, void 0, function* () {
+            const overwrite = !!(options === null || options === void 0 ? void 0 : options.overwrite);
+            const filePath = yield this.filePath();
+            const writeFunc = overwrite ? writeFile$1 : appendFile;
+            yield writeFunc(filePath, this._buffer, { encoding: 'utf8' });
+            return this.emptyBuffer();
+        });
+    }
+    /**
+     * Clears the summary buffer and wipes the summary file
+     *
+     * @returns {Summary} summary instance
+     */
+    clear() {
+        return __awaiter(this, void 0, void 0, function* () {
+            return this.emptyBuffer().write({ overwrite: true });
+        });
+    }
+    /**
+     * Returns the current summary buffer as a string
+     *
+     * @returns {string} string of summary buffer
+     */
+    stringify() {
+        return this._buffer;
+    }
+    /**
+     * If the summary buffer is empty
+     *
+     * @returns {boolen} true if the buffer is empty
+     */
+    isEmptyBuffer() {
+        return this._buffer.length === 0;
+    }
+    /**
+     * Resets the summary buffer without writing to summary file
+     *
+     * @returns {Summary} summary instance
+     */
+    emptyBuffer() {
+        this._buffer = '';
+        return this;
+    }
+    /**
+     * Adds raw text to the summary buffer
+     *
+     * @param {string} text content to add
+     * @param {boolean} [addEOL=false] (optional) append an EOL to the raw text (default: false)
+     *
+     * @returns {Summary} summary instance
+     */
+    addRaw(text, addEOL = false) {
+        this._buffer += text;
+        return addEOL ? this.addEOL() : this;
+    }
+    /**
+     * Adds the operating system-specific end-of-line marker to the buffer
+     *
+     * @returns {Summary} summary instance
+     */
+    addEOL() {
+        return this.addRaw(EOL);
+    }
+    /**
+     * Adds an HTML codeblock to the summary buffer
+     *
+     * @param {string} code content to render within fenced code block
+     * @param {string} lang (optional) language to syntax highlight code
+     *
+     * @returns {Summary} summary instance
+     */
+    addCodeBlock(code, lang) {
+        const attrs = Object.assign({}, (lang && { lang }));
+        const element = this.wrap('pre', this.wrap('code', code), attrs);
+        return this.addRaw(element).addEOL();
+    }
+    /**
+     * Adds an HTML list to the summary buffer
+     *
+     * @param {string[]} items list of items to render
+     * @param {boolean} [ordered=false] (optional) if the rendered list should be ordered or not (default: false)
+     *
+     * @returns {Summary} summary instance
+     */
+    addList(items, ordered = false) {
+        const tag = ordered ? 'ol' : 'ul';
+        const listItems = items.map(item => this.wrap('li', item)).join('');
+        const element = this.wrap(tag, listItems);
+        return this.addRaw(element).addEOL();
+    }
+    /**
+     * Adds an HTML table to the summary buffer
+     *
+     * @param {SummaryTableCell[]} rows table rows
+     *
+     * @returns {Summary} summary instance
+     */
+    addTable(rows) {
+        const tableBody = rows
+            .map(row => {
+            const cells = row
+                .map(cell => {
+                if (typeof cell === 'string') {
+                    return this.wrap('td', cell);
+                }
+                const { header, data, colspan, rowspan } = cell;
+                const tag = header ? 'th' : 'td';
+                const attrs = Object.assign(Object.assign({}, (colspan && { colspan })), (rowspan && { rowspan }));
+                return this.wrap(tag, data, attrs);
+            })
+                .join('');
+            return this.wrap('tr', cells);
+        })
+            .join('');
+        const element = this.wrap('table', tableBody);
+        return this.addRaw(element).addEOL();
+    }
+    /**
+     * Adds a collapsable HTML details element to the summary buffer
+     *
+     * @param {string} label text for the closed state
+     * @param {string} content collapsable content
+     *
+     * @returns {Summary} summary instance
+     */
+    addDetails(label, content) {
+        const element = this.wrap('details', this.wrap('summary', label) + content);
+        return this.addRaw(element).addEOL();
+    }
+    /**
+     * Adds an HTML image tag to the summary buffer
+     *
+     * @param {string} src path to the image you to embed
+     * @param {string} alt text description of the image
+     * @param {SummaryImageOptions} options (optional) addition image attributes
+     *
+     * @returns {Summary} summary instance
+     */
+    addImage(src, alt, options) {
+        const { width, height } = options || {};
+        const attrs = Object.assign(Object.assign({}, (width && { width })), (height && { height }));
+        const element = this.wrap('img', null, Object.assign({ src, alt }, attrs));
+        return this.addRaw(element).addEOL();
+    }
+    /**
+     * Adds an HTML section heading element
+     *
+     * @param {string} text heading text
+     * @param {number | string} [level=1] (optional) the heading level, default: 1
+     *
+     * @returns {Summary} summary instance
+     */
+    addHeading(text, level) {
+        const tag = `h${level}`;
+        const allowedTag = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].includes(tag)
+            ? tag
+            : 'h1';
+        const element = this.wrap(allowedTag, text);
+        return this.addRaw(element).addEOL();
+    }
+    /**
+     * Adds an HTML thematic break (<hr>) to the summary buffer
+     *
+     * @returns {Summary} summary instance
+     */
+    addSeparator() {
+        const element = this.wrap('hr', null);
+        return this.addRaw(element).addEOL();
+    }
+    /**
+     * Adds an HTML line break (<br>) to the summary buffer
+     *
+     * @returns {Summary} summary instance
+     */
+    addBreak() {
+        const element = this.wrap('br', null);
+        return this.addRaw(element).addEOL();
+    }
+    /**
+     * Adds an HTML blockquote to the summary buffer
+     *
+     * @param {string} text quote text
+     * @param {string} cite (optional) citation url
+     *
+     * @returns {Summary} summary instance
+     */
+    addQuote(text, cite) {
+        const attrs = Object.assign({}, (cite && { cite }));
+        const element = this.wrap('blockquote', text, attrs);
+        return this.addRaw(element).addEOL();
+    }
+    /**
+     * Adds an HTML anchor tag to the summary buffer
+     *
+     * @param {string} text link text/content
+     * @param {string} href hyperlink
+     *
+     * @returns {Summary} summary instance
+     */
+    addLink(text, href) {
+        const element = this.wrap('a', text, { href });
+        return this.addRaw(element).addEOL();
+    }
+}
+const _summary = new Summary();
+const summary = _summary;
 
 (undefined && undefined.__awaiter) || function (thisArg, _arguments, P, generator) {
     function adopt(value) { return value instanceof P ? value : new P(function (resolve) { resolve(value); }); }
@@ -28775,6 +29068,21 @@ function getBooleanInput(name, options) {
     throw new TypeError(`Input does not meet YAML 1.2 "Core Schema" specification: ${name}\n` +
         `Support boolean input list: \`true | True | TRUE | false | False | FALSE\``);
 }
+/**
+ * Sets the value of an output.
+ *
+ * @param     name     name of the output to set
+ * @param     value    value to store. Non-string values will be converted to a string via JSON.stringify
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function setOutput(name, value) {
+    const filePath = process.env['GITHUB_OUTPUT'] || '';
+    if (filePath) {
+        return issueFileCommand('OUTPUT', prepareKeyValueMessage(name, value));
+    }
+    process.stdout.write(os.EOL);
+    issueCommand('set-output', { name }, toCommandValue(value));
+}
 //-----------------------------------------------------------------------
 // Results
 //-----------------------------------------------------------------------
@@ -28818,6 +29126,14 @@ function error(message, properties = {}) {
  */
 function warning(message, properties = {}) {
     issueCommand('warning', toCommandProperties(properties), message instanceof Error ? message.toString() : message);
+}
+/**
+ * Adds a notice issue
+ * @param message notice issue message. Errors will be converted to string via toString()
+ * @param properties optional properties to add to the annotation.
+ */
+function notice(message, properties = {}) {
+    issueCommand('notice', toCommandProperties(properties), message instanceof Error ? message.toString() : message);
 }
 /**
  * Writes info to log with console.log.
@@ -31374,7 +31690,7 @@ var picomatch = /*@__PURE__*/getDefaultExportFromCjs(picomatchExports);
  * Author: Richard Willis <willis.rh@gmail.com>
  */
 function md5(contents) {
-    return crypto$1.createHash('md5').update(contents).digest('hex');
+    return crypto__default.createHash('md5').update(contents).digest('hex');
 }
 function generateETag(filePath, partSizeInBytes = 0) {
     const { size: fileSizeInBytes } = fs__default.statSync(filePath);
@@ -31503,6 +31819,65 @@ function matcherSortOrder(filename, matchers) {
         }
     }
     return matchers.length;
+}
+
+// Counts describe what was (or, in a dry run, would have been) done;
+// `changed` reports whether the bucket was actually modified.
+function setOutputs(result) {
+    const changes = result.newCount + result.modifiedCount + result.deletedCount;
+    setOutput('changed', !result.dryRun && changes > 0);
+    setOutput('new-count', result.newCount);
+    setOutput('modified-count', result.modifiedCount);
+    setOutput('deleted-count', result.deletedCount);
+}
+function notifyDryRun(result) {
+    if (result.dryRun) {
+        notice(`Dry run – no changes were made to ${destination(result)}`, {
+            title: 'S3 Publisher'
+        });
+    }
+}
+// The summary is a convenience: failing to write it (e.g. when run outside
+// GitHub Actions) must not fail an otherwise successful sync.
+async function writeSummary(result) {
+    const deleted = result.orphanedKeptCount > 0
+        ? `${result.orphanedKeptCount} orphaned (kept, 'delete-orphaned' disabled)`
+        : String(result.deletedCount);
+    const summary$1 = summary.addHeading(`S3 Publisher${result.dryRun ? ' (dry run)' : ''}`, 2);
+    if (result.dryRun) {
+        summary$1.addRaw('<p><strong>Dry run – no changes were made.</strong></p>');
+    }
+    try {
+        await summary$1
+            .addTable([
+            [
+                { data: 'Files', header: true },
+                { data: 'Count', header: true },
+                { data: 'Size', header: true }
+            ],
+            ['New', String(result.newCount), formatSize(result.newBytes)],
+            [
+                'Modified',
+                String(result.modifiedCount),
+                formatSize(result.modifiedBytes)
+            ],
+            ['Deleted', deleted, '–'],
+            ['Unchanged', String(result.unchangedCount), '–']
+        ])
+            .addRaw(`<p>Destination: <code>${escapeHtml(destination(result))}</code> · ` +
+            `Duration: ${formatElapsed(result.elapsedMs)}</p>`)
+            .write();
+    }
+    catch (error) {
+        warning(`Could not write job summary: ${error instanceof Error ? error.message : String(error)}`);
+    }
+}
+function destination(result) {
+    return `s3://${result.bucket}/${result.prefix}`;
+}
+// Summary content is raw HTML; S3 keys may contain &, < and >.
+function escapeHtml(text) {
+    return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 const RequestChecksumCalculation = {
@@ -62895,7 +63270,27 @@ async function sync() {
     }
     // 3) Sync phase
     await applyChanges(client, newFiles, modifiedFiles, config.deleteOrphan ? deletedFiles : [], config);
-    info(`${dryPrefix}Sync completed in ${formatElapsed(performance$1.now() - syncStart)}`);
+    const elapsedMs = performance$1.now() - syncStart;
+    info(`${dryPrefix}Sync completed in ${formatElapsed(elapsedMs)}`);
+    const result = {
+        bucket: config.bucket,
+        prefix: config.prefix,
+        dryRun: config.dryRun,
+        newCount: newFiles.length,
+        newBytes: totalSize(newFiles),
+        modifiedCount: modifiedFiles.length,
+        modifiedBytes: totalSize(modifiedFiles),
+        deletedCount: config.deleteOrphan ? deletedFiles.length : 0,
+        orphanedKeptCount: config.deleteOrphan ? 0 : deletedFiles.length,
+        unchangedCount,
+        elapsedMs
+    };
+    setOutputs(result);
+    notifyDryRun(result);
+    await writeSummary(result);
+}
+function totalSize(files) {
+    return files.reduce((sum, f) => sum + f.size, 0);
 }
 function readInputs() {
     const bucket = getInput('bucket', { required: true });
@@ -62910,12 +63305,7 @@ function readInputs() {
     const deleteOrphan = getBooleanInput('delete-orphaned', {
         required: true
     });
-    const waitBeforeDeleteRaw = getInput('wait-before-delete');
-    let waitBeforeDelete = Number(waitBeforeDeleteRaw);
-    if (waitBeforeDeleteRaw && Number.isNaN(waitBeforeDelete)) {
-        warning(`Invalid wait-before-delete value '${waitBeforeDeleteRaw}', defaulting to 0`);
-        waitBeforeDelete = 0;
-    }
+    const waitBeforeDelete = readWaitBeforeDelete(getInput('wait-before-delete'));
     const dryRun = getBooleanInput('dry-run', { required: true });
     if (!fs.existsSync(srcDir) || !fs.statSync(srcDir).isDirectory()) {
         throw new Error(`Source directory does not exist: ${srcDir}`);
@@ -62934,13 +63324,24 @@ function readInputs() {
         dryRun
     };
 }
+// setTimeout fires after 1 ms for any delay above this, which would delete
+// orphans immediately instead of after the intended wait.
+const MAX_TIMER_DELAY = 2 ** 31 - 1;
+function readWaitBeforeDelete(raw) {
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value < 0 || value > MAX_TIMER_DELAY) {
+        throw new Error(`Invalid wait-before-delete value '${raw}': expected milliseconds` +
+            ` between 0 and ${MAX_TIMER_DELAY}`);
+    }
+    return value;
+}
 function readCacheControlConfig(config) {
     const ret = [];
-    for (const line of config) {
+    // getMultilineInput drops empty lines but keeps whitespace-only ones
+    for (const line of config.filter((l) => l.trim())) {
         const idx = line.indexOf('=');
         if (idx === -1) {
-            warning(`Invalid cache-control config (missing '='): ${line}`);
-            continue;
+            throw new Error(`Invalid cache-control config (missing '='): ${line}`);
         }
         ret.push({
             glob: line.substring(0, idx).trim(),
@@ -63016,10 +63417,9 @@ async function uploadBatch(client, files, label, config, dryPrefix) {
     try {
         const start = performance$1.now();
         await client.uploadFiles(sortByGlob(files, config.order));
-        const totalSize = files.reduce((sum, f) => sum + f.size, 0);
         const elapsed = formatElapsed(performance$1.now() - start);
         info(`${dryPrefix}Uploaded ${files.length} ${label} files` +
-            ` (${formatSize(totalSize)}) in ${elapsed}`);
+            ` (${formatSize(totalSize(files))}) in ${elapsed}`);
     }
     finally {
         endGroup();

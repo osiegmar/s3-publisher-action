@@ -8,7 +8,19 @@ and this project adheres to
 
 ## [Unreleased]
 
-- Nothing yet
+### Added
+
+- Job summary with the number of new, modified, deleted and unchanged files, the
+  size of new and modified files, the destination and the duration.
+- Outputs `changed`, `new-count`, `modified-count` and `deleted-count` for
+  follow-up steps.
+- A dry run is flagged with a notice on the workflow run page.
+
+### Changed
+
+- Invalid `cache-control` lines (missing `=`) and `wait-before-delete` values
+  (not a number between 0 and 2147483647) now fail the run instead of being
+  skipped with a warning or, above that range, deleting without waiting.
 
 ## [3.0.4] - 2026-11-08
 

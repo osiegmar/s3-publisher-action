@@ -3,6 +3,7 @@ import * as fs from 'fs'
 import { performance } from 'perf_hooks'
 import { globFilter, listLocalFiles, sortByGlob } from './local.js'
 import { debug } from './log.js'
+import { notifyDryRun, setOutputs, writeSummary } from './report.js'
 import { S3 } from './s3.js'
 import {
   CacheControl,
@@ -133,9 +134,29 @@ async function sync(): Promise<void> {
     config
   )
 
-  core.info(
-    `${dryPrefix}Sync completed in ${formatElapsed(performance.now() - syncStart)}`
-  )
+  const elapsedMs = performance.now() - syncStart
+  core.info(`${dryPrefix}Sync completed in ${formatElapsed(elapsedMs)}`)
+
+  const result = {
+    bucket: config.bucket,
+    prefix: config.prefix,
+    dryRun: config.dryRun,
+    newCount: newFiles.length,
+    newBytes: totalSize(newFiles),
+    modifiedCount: modifiedFiles.length,
+    modifiedBytes: totalSize(modifiedFiles),
+    deletedCount: config.deleteOrphan ? deletedFiles.length : 0,
+    orphanedKeptCount: config.deleteOrphan ? 0 : deletedFiles.length,
+    unchangedCount,
+    elapsedMs
+  }
+  setOutputs(result)
+  notifyDryRun(result)
+  await writeSummary(result)
+}
+
+function totalSize(files: SyncFile[]): number {
+  return files.reduce((sum, f) => sum + f.size, 0)
 }
 
 export function readInputs(): SyncInputs {
@@ -153,14 +174,9 @@ export function readInputs(): SyncInputs {
   const deleteOrphan = core.getBooleanInput('delete-orphaned', {
     required: true
   })
-  const waitBeforeDeleteRaw = core.getInput('wait-before-delete')
-  let waitBeforeDelete = Number(waitBeforeDeleteRaw)
-  if (waitBeforeDeleteRaw && Number.isNaN(waitBeforeDelete)) {
-    core.warning(
-      `Invalid wait-before-delete value '${waitBeforeDeleteRaw}', defaulting to 0`
-    )
-    waitBeforeDelete = 0
-  }
+  const waitBeforeDelete = readWaitBeforeDelete(
+    core.getInput('wait-before-delete')
+  )
   const dryRun = core.getBooleanInput('dry-run', { required: true })
 
   if (!fs.existsSync(srcDir) || !fs.statSync(srcDir).isDirectory()) {
@@ -182,14 +198,29 @@ export function readInputs(): SyncInputs {
   }
 }
 
+// setTimeout fires after 1 ms for any delay above this, which would delete
+// orphans immediately instead of after the intended wait.
+const MAX_TIMER_DELAY = 2 ** 31 - 1
+
+export function readWaitBeforeDelete(raw: string): number {
+  const value = Number(raw)
+  if (!Number.isFinite(value) || value < 0 || value > MAX_TIMER_DELAY) {
+    throw new Error(
+      `Invalid wait-before-delete value '${raw}': expected milliseconds` +
+        ` between 0 and ${MAX_TIMER_DELAY}`
+    )
+  }
+  return value
+}
+
 export function readCacheControlConfig(config: string[]): CacheControl[] {
   const ret: CacheControl[] = []
 
-  for (const line of config) {
+  // getMultilineInput drops empty lines but keeps whitespace-only ones
+  for (const line of config.filter((l) => l.trim())) {
     const idx = line.indexOf('=')
     if (idx === -1) {
-      core.warning(`Invalid cache-control config (missing '='): ${line}`)
-      continue
+      throw new Error(`Invalid cache-control config (missing '='): ${line}`)
     }
     ret.push({
       glob: line.substring(0, idx).trim(),
@@ -293,11 +324,10 @@ async function uploadBatch(
   try {
     const start = performance.now()
     await client.uploadFiles(sortByGlob(files, config.order))
-    const totalSize = files.reduce((sum, f) => sum + f.size, 0)
     const elapsed = formatElapsed(performance.now() - start)
     core.info(
       `${dryPrefix}Uploaded ${files.length} ${label} files` +
-        ` (${formatSize(totalSize)}) in ${elapsed}`
+        ` (${formatSize(totalSize(files))}) in ${elapsed}`
     )
   } finally {
     core.endGroup()

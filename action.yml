@@ -36,6 +36,19 @@ inputs:
     description: 'Disable real changes'
     default: 'false'
     required: true
+outputs:
+  changed:
+    description:
+      'Whether files were uploaded or deleted (always false in a dry run)'
+  new-count:
+    description: 'Number of new files uploaded (or that would be in a dry run)'
+  modified-count:
+    description:
+      'Number of modified files uploaded (or that would be in a dry run)'
+  deleted-count:
+    description:
+      'Number of orphaned files deleted (or that would be in a dry run); 0
+      unless delete-orphaned is enabled'
 runs:
   using: 'node24'
   main: 'dist/index.js'

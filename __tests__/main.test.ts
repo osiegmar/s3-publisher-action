@@ -10,6 +10,15 @@ const mockGetInput = jest.fn().mockReturnValue('')
 const mockGetMultilineInput = jest.fn().mockReturnValue([])
 const mockGetBooleanInput = jest.fn().mockReturnValue(false)
 const mockSetFailed = jest.fn()
+const mockSetOutput = jest.fn()
+const mockNotice = jest.fn()
+const mockSummaryWrite = jest.fn().mockResolvedValue(undefined)
+const mockSummary = {
+  addHeading: jest.fn().mockReturnThis(),
+  addRaw: jest.fn().mockReturnThis(),
+  addTable: jest.fn().mockReturnThis(),
+  write: mockSummaryWrite
+}
 
 const mockExistsSync = jest.fn()
 const mockReaddirSync = jest.fn()
@@ -30,7 +39,10 @@ jest.unstable_mockModule('@actions/core', () => ({
   getInput: mockGetInput,
   getMultilineInput: mockGetMultilineInput,
   getBooleanInput: mockGetBooleanInput,
-  setFailed: mockSetFailed
+  setFailed: mockSetFailed,
+  setOutput: mockSetOutput,
+  notice: mockNotice,
+  summary: mockSummary
 }))
 
 jest.unstable_mockModule('../src/s3.js', () => ({
@@ -62,6 +74,7 @@ const {
   run,
   readInputs,
   readCacheControlConfig,
+  readWaitBeforeDelete,
   fileChangeReason,
   diffFiles,
   applyChanges
@@ -125,7 +138,7 @@ describe('readInputs', () => {
     expect(readInputs().waitBeforeDelete).toBe(5000)
   })
 
-  it('should default wait-before-delete to 0 on invalid value', () => {
+  it('should reject an invalid wait-before-delete value', () => {
     mockGetInput.mockImplementation((name: string) => {
       if (name === 'bucket') return 'b'
       if (name === 'dir') return '/d'
@@ -133,9 +146,9 @@ describe('readInputs', () => {
       return ''
     })
 
-    expect(readInputs().waitBeforeDelete).toBe(0)
-    expect(mockWarning).toHaveBeenCalledWith(
-      "Invalid wait-before-delete value 'abc', defaulting to 0"
+    expect(() => readInputs()).toThrow(
+      "Invalid wait-before-delete value 'abc': expected milliseconds" +
+        ' between 0 and 2147483647'
     )
   })
 
@@ -148,6 +161,27 @@ describe('readInputs', () => {
 
     expect(readInputs().order).toEqual([])
   })
+})
+
+describe('readWaitBeforeDelete', () => {
+  it.each([
+    ['', 0],
+    ['0', 0],
+    ['5000', 5000],
+    ['5e3', 5000],
+    ['2147483647', 2147483647]
+  ])('should accept %p', (raw, expected) => {
+    expect(readWaitBeforeDelete(raw)).toBe(expected)
+  })
+
+  it.each(['abc', '-5', 'Infinity', '2147483648'])(
+    'should reject %p',
+    (raw) => {
+      expect(() => readWaitBeforeDelete(raw)).toThrow(
+        `Invalid wait-before-delete value '${raw}'`
+      )
+    }
+  )
 })
 
 describe('readCacheControlConfig', () => {
@@ -174,18 +208,15 @@ describe('readCacheControlConfig', () => {
     expect(result[0].headerValue).toBe('public, max-age=86400')
   })
 
-  it('should warn and skip lines without =', () => {
-    const result = readCacheControlConfig([
-      'no-equals-here',
-      '*.html=max-age=3600',
-      ''
-    ])
-    expect(result).toHaveLength(1)
-    expect(result[0].glob).toBe('*.html')
-    expect(mockWarning).toHaveBeenCalledTimes(2)
-    expect(mockWarning).toHaveBeenCalledWith(
-      "Invalid cache-control config (missing '='): no-equals-here"
-    )
+  it('should skip whitespace-only lines', () => {
+    const result = readCacheControlConfig(['*.html=no-cache', '   ', '*.js=a'])
+    expect(result.map((cc) => cc.glob)).toEqual(['*.html', '*.js'])
+  })
+
+  it('should reject lines without =', () => {
+    expect(() =>
+      readCacheControlConfig(['*.html=max-age=3600', 'no-equals-here'])
+    ).toThrow("Invalid cache-control config (missing '='): no-equals-here")
   })
 })
 
@@ -611,6 +642,12 @@ describe('run', () => {
     expect(mockSetFailed).not.toHaveBeenCalled()
     expect(mockUploadFiles).toHaveBeenCalled()
     expect(mockDeleteFiles).toHaveBeenCalledWith(['old.html'])
+    expect(mockSetOutput).toHaveBeenCalledWith('changed', true)
+    expect(mockSetOutput).toHaveBeenCalledWith('new-count', 1)
+    expect(mockSetOutput).toHaveBeenCalledWith('modified-count', 0)
+    expect(mockSetOutput).toHaveBeenCalledWith('deleted-count', 1)
+    expect(mockNotice).not.toHaveBeenCalled()
+    expect(mockSummaryWrite).toHaveBeenCalled()
   })
 
   it('should not debug-log remote files even in debug mode', async () => {
@@ -674,5 +711,7 @@ describe('run', () => {
       "1 orphaned files would be deleted if 'delete-orphaned' were enabled"
     )
     expect(mockDeleteFiles).not.toHaveBeenCalled()
+    expect(mockSetOutput).toHaveBeenCalledWith('changed', false)
+    expect(mockSetOutput).toHaveBeenCalledWith('deleted-count', 0)
   })
 })

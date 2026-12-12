@@ -222,6 +222,23 @@ no wait will happen.
 **dry-run**: Do not perform any real data modification. No files will be
 uploaded or deleted.
 
+Invalid values for `cache-control` (a line without `=`) and `wait-before-delete`
+(not a number between 0 and 2147483647) fail the run before any file is touched.
+
+### Outputs
+
+| Output         | Description                                                                                               |
+| -------------- | --------------------------------------------------------------------------------------------------------- |
+| changed        | Whether files were uploaded or deleted (always `false` in a dry run)                                      |
+| new-count      | Number of new files uploaded (or that would be in a dry run)                                              |
+| modified-count | Number of modified files uploaded (or that would be in a dry run)                                         |
+| deleted-count  | Number of orphaned files deleted (or that would be in a dry run); `0` unless `delete-orphaned` is enabled |
+
+Each successful run also writes a job summary with these counts, the size of new
+and modified files, the destination and the duration. A dry run is additionally
+flagged with a notice on the workflow run page. A failed run sets no outputs and
+writes no summary.
+
 ## Examples
 
 **Include specific directories and exclude certain file types:**
@@ -265,3 +282,15 @@ files are deleted only after `wait-before-delete`, which must be longer than the
 HTML cache time (90000 ms = 90 s > `max-age=60` s); otherwise, cached old HTML
 pages still reference assets that no longer exist. With this setup, no
 CloudFront invalidation is needed.
+
+**Run a follow-up step only when files changed:**
+
+```yaml
+- uses: osiegmar/s3-publisher-action@v3
+  id: publish
+  with:
+    bucket: my-bucket-name
+    dir: public
+- if: steps.publish.outputs.changed == 'true'
+  run: echo "Bucket content changed"
+```

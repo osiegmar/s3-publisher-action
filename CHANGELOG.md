@@ -8,6 +8,10 @@ and this project adheres to
 
 ## [Unreleased]
 
+- Nothing yet
+
+## [3.1.0] - 2026-12-12
+
 ### Added
 
 - Job summary with the number of new, modified, deleted and unchanged files, the
@@ -19,8 +23,13 @@ and this project adheres to
 ### Changed
 
 - Invalid `cache-control` lines (missing `=`) and `wait-before-delete` values
-  (not a number between 0 and 2147483647) now fail the run instead of being
-  skipped with a warning or, above that range, deleting without waiting.
+  (not a number between 0 and 2147483647) now fail the run before any file is
+  touched. Previously such a rule was skipped with only a warning, and a wait
+  above that range deleted orphaned files without waiting. Fix the configuration
+  if a run fails with one of these errors.
+- Updated `@aws-sdk/client-s3` and `@aws-sdk/lib-storage` to 3.1189.0. When
+  completing a multipart upload fails, the SDK now tries to abort it, so fewer
+  incomplete uploads are left behind in the bucket.
 
 ## [3.0.4] - 2026-11-08
 
@@ -142,7 +151,8 @@ and this project adheres to
 - Initial release
 
 [Unreleased]:
-  https://github.com/osiegmar/s3-publisher-action/compare/v3.0.4...main
+  https://github.com/osiegmar/s3-publisher-action/compare/v3.1.0...main
+[3.1.0]: https://github.com/osiegmar/s3-publisher-action/compare/v3.0.4...v3.1.0
 [3.0.4]: https://github.com/osiegmar/s3-publisher-action/compare/v3.0.3...v3.0.4
 [3.0.3]: https://github.com/osiegmar/s3-publisher-action/compare/v3.0.2...v3.0.3
 [3.0.2]: https://github.com/osiegmar/s3-publisher-action/compare/v3.0.1...v3.0.2

@@ -37,8 +37,12 @@ export default [
             'eslint.config.mjs',
             'jest.config.js',
             'rollup.config.ts',
+            'script/*.ts',
             '__tests__/*.test.ts'
-          ]
+          ],
+          // Tests and scripts stay out of tsconfig.json (it drives the build),
+          // so they all land in the default project; the default cap is 8.
+          maximumDefaultProjectFileMatchCount_THIS_WILL_SLOW_DOWN_LINTING: 16
         },
         tsconfigRootDir: import.meta.dirname
       }

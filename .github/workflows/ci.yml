@@ -44,3 +44,115 @@ jobs:
       - name: Test
         id: npm-ci-test
         run: npm run ci-test
+
+  test-action:
+    name: GitHub Actions Test
+    runs-on: ubuntu-latest
+
+    # RustFS stands in for S3, so the action runs end to end without AWS
+    # credentials. The endpoint must be an IP address: for those the AWS SDK
+    # switches to path-style requests, which a local server needs.
+    services:
+      s3:
+        image: rustfs/rustfs:1.0.7
+        ports:
+          - 9000:9000
+        env:
+          RUSTFS_ACCESS_KEY: itest
+          RUSTFS_SECRET_KEY: itest-secret
+
+    env:
+      AWS_ACCESS_KEY_ID: itest
+      AWS_SECRET_ACCESS_KEY: itest-secret
+      AWS_REGION: us-east-1
+      AWS_ENDPOINT_URL_S3: http://127.0.0.1:9000
+
+    steps:
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        id: setup-node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Install Dependencies
+        id: npm-ci
+        run: npm ci
+
+      - name: Prepare Bucket
+        id: prepare
+        run: |
+          echo "SITE_DIR=$RUNNER_TEMP/site" >> "$GITHUB_ENV"
+          node script/itest.ts prepare "$RUNNER_TEMP/site"
+
+      - name: Dry Run
+        id: dry-run
+        uses: ./
+        with:
+          bucket: itest
+          prefix: site/
+          dir: ${{ env.SITE_DIR }}
+          delete-orphaned: true
+          dry-run: true
+
+      - name: Verify Dry Run
+        id: verify-dry-run
+        env:
+          OUTPUTS: ${{ toJSON(steps.dry-run.outputs) }}
+        run: |
+          node script/itest.ts verify untouched
+          jq -e '. == {
+            changed: "false", "new-count": "4",
+            "modified-count": "0", "deleted-count": "1"
+          }' <<<"$OUTPUTS" ||
+            { echo "unexpected outputs: $OUTPUTS"; exit 1; }
+
+      - name: Sync
+        id: sync
+        uses: ./
+        with:
+          bucket: itest
+          prefix: site/
+          dir: ${{ env.SITE_DIR }}
+          delete-orphaned: true
+          order: 'css/**'
+          cache-control: |
+            *.html = no-cache
+            css/** = public, max-age=31536000, immutable
+
+      - name: Verify Sync
+        id: verify-sync
+        env:
+          OUTPUTS: ${{ toJSON(steps.sync.outputs) }}
+        run: |
+          node script/itest.ts verify synced
+          jq -e '. == {
+            changed: "true", "new-count": "4",
+            "modified-count": "0", "deleted-count": "1"
+          }' <<<"$OUTPUTS" ||
+            { echo "unexpected outputs: $OUTPUTS"; exit 1; }
+
+      - name: Sync Unchanged
+        id: sync-unchanged
+        uses: ./
+        with:
+          bucket: itest
+          prefix: site/
+          dir: ${{ env.SITE_DIR }}
+          delete-orphaned: true
+
+      - name: Verify Sync Unchanged
+        id: verify-sync-unchanged
+        env:
+          OUTPUTS: ${{ toJSON(steps.sync-unchanged.outputs) }}
+        run: |
+          node script/itest.ts verify synced
+          jq -e '. == {
+            changed: "false", "new-count": "0",
+            "modified-count": "0", "deleted-count": "0"
+          }' <<<"$OUTPUTS" ||
+            { echo "unexpected outputs: $OUTPUTS"; exit 1; }
